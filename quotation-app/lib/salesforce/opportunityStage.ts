@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import type { Db } from "@/lib/supabase/types";
 import { getSalesforceClientForConnection } from "./client";
 
 // Flips a quotation's linked Salesforce Opportunity to Closed Won once BOTH
@@ -15,8 +16,11 @@ import { getSalesforceClientForConnection } from "./client";
 // quotation's salesforce_push_error, visible on the quote page. Idempotent:
 // safe to call redundantly (e.g. after every relevant status change) since
 // re-setting an already-Closed-Won Opportunity to Closed Won is a no-op.
-export async function syncOpportunityStageForInvoice(invoiceId: string): Promise<void> {
-  const supabase = await createClient();
+export async function syncOpportunityStageForInvoice(
+  invoiceId: string,
+  db?: Db
+): Promise<void> {
+  const supabase = db ?? (await createClient());
 
   const { data: invoice } = await supabase
     .from("invoices")
@@ -46,7 +50,7 @@ export async function syncOpportunityStageForInvoice(invoiceId: string): Promise
   if (!resolvedPo) return;
 
   try {
-    const { conn } = await getSalesforceClientForConnection();
+    const { conn } = await getSalesforceClientForConnection(db);
     await conn.sobject("Opportunity").update({
       Id: quotation.salesforce_opportunity_id,
       StageName: "Closed Won",

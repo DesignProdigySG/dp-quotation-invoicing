@@ -1,15 +1,18 @@
 import { Connection } from "jsforce";
 import { createClient } from "@/lib/supabase/server";
+import type { Db } from "@/lib/supabase/types";
 import { encrypt, decrypt } from "@/lib/crypto";
 import { getSalesforceOAuth2 } from "./oauthClient";
 
 const SALESFORCE_KEY_ENV = "SALESFORCE_TOKEN_ENCRYPTION_KEY";
 
-export async function getSalesforceClientForConnection(): Promise<{
+// `db` defaults to the signed-in session client; the agent API passes the
+// service client instead.
+export async function getSalesforceClientForConnection(db?: Db): Promise<{
   conn: Connection;
   instanceUrl: string;
 }> {
-  const supabase = await createClient();
+  const supabase = db ?? (await createClient());
   const { data: connection } = await supabase
     .from("salesforce_connections")
     .select("instance_url, refresh_token_encrypted")

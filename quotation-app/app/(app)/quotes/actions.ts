@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { addDaysToDateString } from "@/lib/format";
+import { convertQuoteToInvoice } from "@/lib/invoicing/convertQuote";
 import { BRAND } from "@/lib/pdf/brand";
 import { getSalesforceClientForConnection } from "@/lib/salesforce/client";
 import { findOrCreateSalesforceAccount } from "@/lib/salesforce/accounts";
@@ -249,67 +250,8 @@ export async function convertQuotationToInvoice(quotationId: string) {
   } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
 
-  const { data: quotation, error: qError } = await supabase
-    .from("quotations")
-    .select("*, quotation_line_items(*), clients(default_payment_terms_days)")
-    .eq("id", quotationId)
-    .single();
-
-  if (qError || !quotation) throw new Error(qError?.message || "Quote not found");
-
-  const client = (quotation as any).clients as {
-    default_payment_terms_days: number | null;
-  } | null;
-  const dueDate = client?.default_payment_terms_days
-    ? addDaysToDateString(quotation.quote_date, client.default_payment_terms_days)
-    : null;
-
-  const { data: invoice, error: invError } = await supabase
-    .from("invoices")
-    .insert({
-      owner_id: user.id,
-      quotation_id: quotation.id,
-      client_id: quotation.client_id,
-      currency: quotation.currency,
-      gst_rate: quotation.gst_rate,
-      gst_applicable: quotation.gst_applicable,
-      exchange_rate: quotation.exchange_rate,
-      display_currency: quotation.display_currency,
-      billing_address_id: quotation.billing_address_id,
-      billing_address: quotation.billing_address,
-      notes: quotation.notes,
-      internal_notes: quotation.internal_notes,
-      due_date: dueDate,
-    })
-    .select()
-    .single();
-
-  if (invError) throw new Error(invError.message);
-
-  const lineItems = (quotation as any).quotation_line_items as {
-    description: string;
-    quantity: number;
-    unit_price: number;
-    sort_order: number;
-  }[];
-
-  if (lineItems.length > 0) {
-    const { error: liError } = await supabase.from("invoice_line_items").insert(
-      lineItems.map((li) => ({
-        invoice_id: invoice.id,
-        description: li.description,
-        quantity: li.quantity,
-        unit_price: li.unit_price,
-        sort_order: li.sort_order,
-      }))
-    );
-    if (liError) throw new Error(liError.message);
-  }
-
-  await supabase
-    .from("quotations")
-    .update({ status: "Invoiced" })
-    .eq("id", quotationId);
+  // Shared with the agent API: lib/invoicing/convertQuote.ts
+  const invoice = await convertQuoteToInvoice(supabase, user.id, quotationId);
 
   revalidatePath("/quotes");
   revalidatePath("/invoices");

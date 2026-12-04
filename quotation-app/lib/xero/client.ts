@@ -1,5 +1,6 @@
 import { XeroClient } from "xero-node";
 import { createClient } from "@/lib/supabase/server";
+import type { Db } from "@/lib/supabase/types";
 import { encrypt, decrypt } from "@/lib/crypto";
 
 const XERO_KEY_ENV = "XERO_TOKEN_ENCRYPTION_KEY";
@@ -12,12 +13,14 @@ export type XeroConnectionRow = {
   default_account_code: string | null;
 };
 
-export async function getXeroClientForConnection(): Promise<{
+// `db` defaults to the signed-in session client; the agent API passes the
+// service client instead (there's no session on those requests).
+export async function getXeroClientForConnection(db?: Db): Promise<{
   xero: XeroClient;
   tenantId: string;
   connection: XeroConnectionRow;
 }> {
-  const supabase = await createClient();
+  const supabase = db ?? (await createClient());
   const { data: connection } = await supabase
     .from("xero_connections")
     .select(
