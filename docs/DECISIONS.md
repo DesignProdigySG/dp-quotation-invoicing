@@ -1661,3 +1661,51 @@ new failure: the link now correctly reached the real domain, but landed on
   live** — the link in the screenshot that surfaced this bug is already
   burned either way, so testing needs a freshly-requested reset email; see
   `docs/cherylhandoff.md`.
+
+## Decision 33: Agent API for DP Agent Hub (client invoices only)
+
+DP Agent Hub (a separate app: AI agents with a person approving every write) gets an
+"AP/AR" agent that works through this app. The rule from the hub's event-agents spec is
+that the agent may only call **fixed flows** in this app, never write to the database
+freely, and a person approves every record it creates.
+
+**Scope: AR only.** This app has no vendor-bill side, so AP (vendor invoices, payments)
+isn't covered. See `POOLS_AND_DRAWS_DESIGN.md` for where that might go.
+
+**What was added**:
+- `app/api/agent/*` route handlers. Every request needs
+  `Authorization: Bearer $AGENT_API_KEY` (checked in constant time in
+  `lib/agent/auth.ts`). With no key set, every request gets 401. `middleware.ts` skips
+  `api/agent`, like `api/cron` and `api/slack`.
+- The flows:
+  - GET `clients?q=`, `quotes?client_id=&status=&q=`, `quotes/[id]`,
+    `invoices?client_id=&status=&overdue=1`, `invoices/[id]`. These return only what the
+    agent needs, with no contact details, tokens or file paths. Totals come from
+    `computeTotals` (GST only when `gst_applicable`, like the forms), so the AI never does
+    the maths. "Overdue" means Sent with a due date before today in Singapore.
+  - POST `quotes/[id]/invoice`: the same flow as "Convert to invoice". It is refused (409)
+    if the quote is already Invoiced or has an invoice.
+  - POST `invoices/[id]/xero`: the same as "Push to Xero", which creates a DRAFT in Xero.
+    It is refused unless the invoice is Draft and not pushed yet.
+  - POST `invoices/[id]/xero-refresh`: the same as "Refresh from Xero".
+- Not exposed: mark paid, send, delete, edit amounts, invoices without a quote.
+- **No session, so it uses the service client.** Rows it creates are owned by
+  `AGENT_OWNER_ID`.
+- **No duplicated logic.** The bodies of `convertQuotationToInvoice`, `pushInvoiceToXero`
+  and `refreshInvoiceFromXero` moved unchanged into `lib/invoicing/{convertQuote,xero}.ts`,
+  as functions that take a Supabase client. The server actions now call those with the
+  session client, so the UI behaves as before. `getXeroClientForConnection`,
+  `getSalesforceClientForConnection` and `syncOpportunityStageForInvoice` take an optional
+  client and default to the session client.
+
+**New environment variables (Vercel)**:
+- `AGENT_API_KEY`: a long random secret (`openssl rand -hex 32`). The same value goes in
+  the hub's Settings → Invoicing app.
+- `AGENT_OWNER_ID`: the Supabase auth user id that agent-created invoices belong to.
+
+**Verification**:
+- `npx tsc --noEmit` and `npm run build` are clean.
+- Locally with `next start`: every agent route returns 401 with no key or a wrong key, bad
+  filters return a clear 400, and normal pages still redirect to `/login`.
+- **Not yet verified against real data.** Check on the PR's preview deployment: that
+  convert and push from the UI still work, and one agent convert on a test quote.
