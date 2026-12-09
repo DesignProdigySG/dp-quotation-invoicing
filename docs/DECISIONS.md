@@ -1709,3 +1709,26 @@ isn't covered. See `POOLS_AND_DRAWS_DESIGN.md` for where that might go.
   filters return a clear 400, and normal pages still redirect to `/login`.
 - **Not yet verified against real data.** Check on the PR's preview deployment: that
   convert and push from the UI still work, and one agent convert on a test quote.
+
+## Decision 34: Agent API reads a client's budget pools
+
+DP Agent Hub's event tracker now records which client budget pool (e.g. MDF) an event
+draws on, instead of only a PO. Pools already exist here (the `pools` ledger from the
+pending-pooling branch), so the hub reads them rather than keeping its own copy.
+
+**What was added**:
+- GET `app/api/agent/pools?client_id=<uuid>`: the client's pools (max 200) as a flat list
+  of `{ id, name, parent_pool_id, balance, currency: "SGD" }`. The caller builds the tree
+  from `parent_pool_id`. `balance` is `pool_balance()`, computed on read, the same figure
+  the client page shows.
+- Same rules as Decision 33: `Authorization: Bearer $AGENT_API_KEY`, service client,
+  read-only. No deposits, drawdowns, transfers or adjustments are exposed; money in pools
+  is only ever moved by a person in this app.
+
+**Depends on**: `agent-api` (Decision 33) and `claude/pending-pooling-0jm1wh` (the pools
+tables and `pool_balance()`), and its migration being applied in Supabase.
+
+**Verification**:
+- `npx tsc --noEmit` and `npm run build`.
+- **Not yet verified against real data.** On the preview deployment, call the endpoint for
+  a client with pools and check the balances match the client page.
