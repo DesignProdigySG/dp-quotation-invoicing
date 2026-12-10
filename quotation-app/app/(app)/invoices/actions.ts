@@ -8,7 +8,6 @@ import { getXeroClientForConnection } from "@/lib/xero/client";
 import { describeXeroError } from "@/lib/xero/describeError";
 import { computeInvoiceUpdateFromXero } from "@/lib/xero/applyXeroInvoiceToRow";
 import type { AppStatus } from "@/lib/xero/nextAppStatus";
-import { syncOpportunityStageForInvoice } from "@/lib/salesforce/opportunityStage";
 import { pushInvoiceToXeroWith, refreshInvoiceFromXeroWith } from "@/lib/invoicing/xero";
 
 export type InvoiceInput = {
@@ -191,10 +190,6 @@ export async function setInvoiceStatus(id: string, status: "Draft" | "Sent" | "P
   const { error } = await supabase.from("invoices").update({ status }).eq("id", id);
   if (error) throw new Error(error.message);
 
-  if (status === "Sent" || status === "Paid") {
-    await syncOpportunityStageForInvoice(id);
-  }
-
   revalidatePath("/invoices");
   revalidatePath(`/invoices/${id}`);
   revalidatePath("/board");
@@ -310,10 +305,6 @@ export async function checkInvoicesAgainstXero(): Promise<CheckXeroStatusResult>
 
         if (update.status === "Paid") updatedToPaid++;
         else if (update.status === "Sent") updatedToSent++;
-
-        if (update.status === "Sent" || update.status === "Paid") {
-          await syncOpportunityStageForInvoice(local.id);
-        }
       }
     }
 

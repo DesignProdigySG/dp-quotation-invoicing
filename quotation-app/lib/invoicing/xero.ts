@@ -6,7 +6,6 @@ import { buildInvoicePayload } from "@/lib/xero/buildInvoicePayload";
 import { describeXeroError } from "@/lib/xero/describeError";
 import { computeInvoiceUpdateFromXero } from "@/lib/xero/applyXeroInvoiceToRow";
 import type { AppStatus } from "@/lib/xero/nextAppStatus";
-import { syncOpportunityStageForInvoice } from "@/lib/salesforce/opportunityStage";
 
 // The Xero push and refresh, shared by the invoice server actions (session
 // client) and the agent API (service client). Callers handle revalidatePath.
@@ -182,10 +181,6 @@ export async function refreshInvoiceFromXeroWith(
 
     const { error: updateError } = await db.from("invoices").update(update).eq("id", invoiceId);
     if (updateError) return { error: updateError.message };
-
-    if (update.status === "Sent" || update.status === "Paid") {
-      await syncOpportunityStageForInvoice(invoiceId, db);
-    }
 
     return {};
   } catch (e) {
