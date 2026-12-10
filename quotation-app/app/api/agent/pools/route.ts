@@ -8,7 +8,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // GET /api/agent/pools?client_id=<uuid> — a client's budget pools (e.g. MDF),
 // read-only, as a flat list the caller can build into a tree via
 // parent_pool_id. Each balance is pool_balance() (computed on read, SGD), the
-// same figure the client page shows. Nothing here moves money. See Decision 34.
+// same figure the client page shows. Nothing here moves money. See Decision 36.
 export async function GET(req: NextRequest) {
   const auth = authorizeAgent(req);
   if (!auth.ok) return auth.res;

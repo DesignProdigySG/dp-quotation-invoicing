@@ -1809,7 +1809,7 @@ isn't covered. See `POOLS_AND_DRAWS_DESIGN.md` for where that might go.
 - **Not yet verified against real data.** Check on the PR's preview deployment: that
   convert and push from the UI still work, and one agent convert on a test quote.
 
-## Decision 34: Agent API reads a client's budget pools
+## Decision 36: Agent API reads a client's budget pools
 
 DP Agent Hub's event tracker now records which client budget pool (e.g. MDF) an event
 draws on, instead of only a PO. Pools already exist here (the `pools` ledger from the
@@ -1820,11 +1820,11 @@ pending-pooling branch), so the hub reads them rather than keeping its own copy.
   of `{ id, name, parent_pool_id, balance, currency: "SGD" }`. The caller builds the tree
   from `parent_pool_id`. `balance` is `pool_balance()`, computed on read, the same figure
   the client page shows.
-- Same rules as Decision 33: `Authorization: Bearer $AGENT_API_KEY`, service client,
+- Same rules as Decision 35: `Authorization: Bearer $AGENT_API_KEY`, service client,
   read-only. No deposits, drawdowns, transfers or adjustments are exposed; money in pools
   is only ever moved by a person in this app.
 
-**Depends on**: `agent-api` (Decision 33) and `claude/pending-pooling-0jm1wh` (the pools
+**Depends on**: `agent-api` (Decision 35) and `claude/pending-pooling-0jm1wh` (the pools
 tables and `pool_balance()`), and its migration being applied in Supabase.
 
 **Verification**:
