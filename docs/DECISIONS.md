@@ -1758,5 +1758,28 @@ nothing else depended on those columns first.
 - **Verification**: `npx tsc --noEmit` and `npm run build` both clean (27
   routes — down from 29, the two Salesforce OAuth routes gone). Migration
   applied to staging (`zisxldwvwwddyuorbhnb`) and verified with a test
-  insert/delete; **not yet applied to production** — that happens on merge
-  to `main` per the staging-first policy in `docs/DB_SAFETY_PRACTICES.md`.
+  insert/delete.
+- **Merged 2026-12-10**, after resolving the numbering collision above.
+  The auto-deploy pipeline (push → staging → merge → production) did
+  **not** actually apply this migration to production on merge — same
+  gap as the pre-existing `MIGRATIONS_FAILED` state on the `main` tracking
+  branch noted in Decision 33. Applied directly to production instead,
+  the way every migration in this repo has actually been applied
+  historically. Verified via introspection (`quote_number_seq`'s
+  `last_value` at `2608910`, `set_quote_number()`'s body matching exactly)
+  rather than a live test insert — production has real integrations
+  (Gmail/Slack/Xero automations) that could react to a stray test
+  quotation, unlike the isolated staging/preview branches.
+- **Does this retroactively renumber existing quotations? No.** Asked
+  directly, checked rather than assumed. The migration only does two
+  things: `setval(...)` moves the sequence's counter, which never reads or
+  writes table rows; the trigger fires `BEFORE INSERT` only, and only
+  fills `quote_number` when it's `null` — it never runs on `UPDATE` and
+  never touches a row that already exists. Confirmed directly against
+  production: every historical `quote_number` (`Q-2026-00NN`-era ones, the
+  real Salesforce-pushed `Q-2608902`–`Q-2608910`, and even a few
+  manually-typed Salesforce-*looking* numbers entered via the external-
+  import flow's editable `quote_number` field, which were never actually
+  pushed) is unchanged. Only a quotation created *after* this migration
+  landed gets a number from the continued sequence, starting at
+  `Q-2608911`.
