@@ -1831,3 +1831,29 @@ tables and `pool_balance()`), and its migration being applied in Supabase.
 - `npx tsc --noEmit` and `npm run build`.
 - **Not yet verified against real data.** On the preview deployment, call the endpoint for
   a client with pools and check the balances match the client page.
+
+## Decision 37: Xero push now auto-authorises instead of leaving invoices as Draft
+
+Reverses part of Decision 5's original v1 safety scoping
+("`Status: "DRAFT"` hardcoded ... no auto-authorise"). The user's standing
+complaint was Xero's own "DRAFT" watermark showing on every downloaded
+invoice PDF. Confirmed directly with the user: the human-review checkpoint
+Decision 5 was protecting now lives upstream, in DP Agent Hub's own
+approval workflow (every agent-initiated write there needs a person's
+approval, per Decision 35) — so a Draft-first push in this app is
+redundant, not a safety net anymore. This is a global change to the push
+(`lib/xero/buildInvoicePayload.ts`), not scoped only to agent-initiated
+pushes, since the user didn't restrict it to that path.
+
+- **`buildInvoicePayload.ts`**: `status: Invoice.StatusEnum.DRAFT` →
+  `Invoice.StatusEnum.AUTHORISED`. One line; every downstream consumer of
+  Xero's status already handled `AUTHORISED` correctly before this change
+  (`statusLabel.ts` → "Awaiting Payment", `nextAppStatus.ts` → advances
+  this app's own status to "Sent") — verified by direct inspection, not
+  assumed.
+- **Side effect, expected and welcome**: Xero typically also assigns a
+  real invoice number immediately on push now (Decision 6 noted Xero
+  often withholds a number until a draft is authorised there).
+- **Not changed**: idempotency-key handling, the SGD-only push
+  restriction, VOIDED/PAID sync — all untouched, this is purely the
+  initial status sent on create.
