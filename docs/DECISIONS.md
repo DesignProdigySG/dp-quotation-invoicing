@@ -1831,3 +1831,35 @@ tables and `pool_balance()`), and its migration being applied in Supabase.
 - `npx tsc --noEmit` and `npm run build`.
 - **Not yet verified against real data.** On the preview deployment, call the endpoint for
   a client with pools and check the balances match the client page.
+
+## Decision 37: Quote-request emails can come from DP Agent Hub (accounts@)
+
+DP is moving inbound email to Google Groups (events@, accounts@) read by DP Agent Hub's own
+mailbox. Quote requests sent to accounts@ now reach this app through the agent API instead of
+the per-user Gmail watcher, but they must go through the **same** pipeline: client matching
+(prior corrections, exact email/domain, fuzzy), each client's `ai_instructions`, several
+requests per email, PDFs and images, the review inbox and the Slack suggestion.
+
+**What changed**:
+- The per-email work in `processGmailMessagesForConnection.ts` moved, unchanged, into
+  `lib/email-quote/processEmailContent.ts`. The Gmail pipeline now fetches each message and
+  calls it; its behaviour (counts, errors, labelling) is the same.
+- POST `app/api/agent/quotes/from-email` takes `{ subject, from, body, received_at, hub_ref,
+  attachments: [{ filename, mime, data_base64 }] }` (PDFs and images, 10 files, about 4 MB in
+  all), runs `processEmailContent` as `AGENT_OWNER_ID`, posts each request to Slack like the
+  cron route, and returns the requests with their suggested client and the `/review` link.
+- Nothing is priced, created as a quote or sent: requests land in `unmatched_email_quotes`
+  for a person to review, exactly as from the Gmail watcher.
+- `hub_ref` (`gmail:<id>` in the hub's mailbox) is stored as `gmail_message_id` =
+  `hub:<id>`; a repeated call returns what the first one made. No schema change.
+- Same rules as Decision 35 (bearer key, service client). The hub only calls it after a
+  person approves the agent's action.
+
+**Cut-over (separate, later)**: once accounts@ is live, disconnect the watched label on the
+Settings page and retire the `gmail-check` cron, so one email isn't read twice.
+
+**Verification**:
+- `npx tsc --noEmit`, lint and `npm run build`.
+- **Not yet verified against real data.** On the preview deployment: the Settings page's
+  "Check now" still works the same; a hub call with a test quote request appears on
+  `/review` and in Slack; a repeated call returns `duplicate: true`.
