@@ -1662,7 +1662,106 @@ new failure: the link now correctly reached the real domain, but landed on
   burned either way, so testing needs a freshly-requested reset email; see
   `docs/cherylhandoff.md`.
 
-## Decision 33: Agent API for DP Agent Hub (client invoices only)
+## Decision 33: Production and staging Supabase migrations have diverged — found while writing up DB safety practices
+
+Asked directly what to watch for now that real production data exists
+alongside a staging database. Checking rather than assuming (`list_migrations`
+against both project ids) surfaced a real, already-happened divergence, not
+just a theoretical risk.
+
+- **Staging** (`zisxldwvwwddyuorbhnb`) has two migrations production
+  doesn't: `pools_ledger_tier1`/`pools_ledger_tier3` — Cheryl's client-funds
+  ledger work (`docs/cherylhandoff.md`), tested on staging, never promoted
+  to production.
+- **Production** (`gkkwxjxdcifjuwxgdpug`) has thirteen migrations staging
+  doesn't, starting with `money_mountain_init`, backing four real tables:
+  `media_budgets` (56 rows), `vendor_purchase_orders` (33),
+  `vendor_invoices` (**332 rows**), `media_campaign_reconciliation` (16).
+  None of this has a migration file in
+  `quotation-app/supabase/migrations/`, any app code referencing it, or any
+  mention in a commit on any branch (checked via `git grep`/`git log --all`
+  across the whole repo). It was applied directly against the live
+  database, outside this repo's migration-file-first pipeline entirely.
+- **Confirmed 2026-10-08** (Cheryl, via the user): this is a genuinely
+  separate project of hers, unrelated to the quotation/invoicing app — she
+  was just reusing this same Supabase project as convenient storage for it.
+  Not a part of this Next.js app, and never meant to go through this repo's
+  migration/staging pipeline, so there's no gap here to close. (The earlier
+  guess that it was the EQX Coupa PO-Invoicing n8n flow specifically was
+  speculation from schema shape alone and was never actually confirmed —
+  see `docs/cherylhandoff.md` for the resolved note.)
+- **Resulting conclusion**: this Supabase project is shared infrastructure
+  beyond just this app. "Staging mirrors production" is only reliably true
+  for schema changes that went through *this repo's own* migration files —
+  it does not hold in general, and shouldn't be assumed without checking.
+  Concrete ground rules written up in `docs/DB_SAFETY_PRACTICES.md`.
+
+## Decision 34: Salesforce integration removed — Stage 1 (code + quote-number continuity)
+
+Confirmed directly with the user: nobody actually checks the Salesforce
+side of this (Account/Opportunity/Closed-Won pipeline) after a quote is
+pushed. That means the whole integration (Decisions 14-19) was providing
+zero real value while carrying genuine fragility — three separate rounds
+of live-debugged org-config surprises already (Decisions 16-18) — and a
+single-point-of-failure dependency for creating quotes at all, since the
+push was the only thing writing a final `quote_number`. Decision: remove
+the integration entirely, in two stages. This is Stage 1 — code removal
+and number-generation continuity. Stage 2 (dropping the now-dead
+`salesforce_*` columns/table) is a separate, later migration, deliberately
+isolated since it's destructive and this gives Stage 1 time to prove
+nothing else depended on those columns first.
+
+- **Quote numbers already self-generated locally** via the existing
+  `trg_set_quote_number`/`set_quote_number()` trigger —
+  `pushQuotationToSalesforce` was just overwriting that value afterward
+  with Salesforce's own `Custom_quote_number__c`. Removing the push doesn't
+  leave a numbering gap; it stops something from clobbering a mechanism
+  that already existed.
+- **New quote numbers continue Salesforce's old numbering visually**
+  rather than reverting to the trigger's pre-existing `Q-YYYY-NNNN`
+  format. Checked real production data directly: every live
+  Salesforce-sourced `quote_number` is `Q-` + a flat 7-digit integer,
+  incrementing by 1 with no date-reset (`Q-2608902` → `Q-2608910` across
+  Aug 25-26). Migration
+  `20261008093151_quote_number_continue_from_salesforce.sql`
+  fast-forwards `quote_number_seq` to `2608910` and rewrites
+  `set_quote_number()` to `'Q-' || lpad(nextval(...)::text, 7, '0')`.
+  Verified on staging: a test insert produced `Q-2608911` exactly as
+  designed.
+- **The AI auto-title feature (`generateQuotationTitle.ts`) was let go**,
+  not rewired elsewhere — it existed solely as a fallback name for the
+  Salesforce Opportunity, a trigger point that no longer exists.
+  `quotations.title` itself stays as a plain manual field.
+- **Removed in full**: `lib/salesforce/` (6 files), the OAuth connect
+  routes, `SalesforceSettings.tsx`, `SalesforceAccountPicker.tsx`,
+  `pushQuotationToSalesforce` and the Opportunity-delete block inside
+  `deleteQuotation` (`quotes/actions.ts`), all 4
+  `syncOpportunityStageForInvoice` call sites (3 in `invoices/actions.ts`,
+  1 in `review/purchase-orders/actions.ts`), the "DP Bubble" profile field
+  and `getDpBubbleOptions`/`disconnectSalesforce` (`settings/actions.ts`,
+  `ProfileForm.tsx`, `settings/page.tsx`), the Salesforce Account picker on
+  the client form, the Opportunity hyperlink/nudge on the quotes list and
+  detail pages, and the `jsforce` dependency. The help chatbot's FAQ
+  content (`lib/help-chat/askHelpChat.ts`) was reworded to match.
+- **Schema left alone this round** — `salesforce_*` columns on
+  `clients`/`quotations`/`profiles` and the `salesforce_connections` table
+  still exist, just unused by any code now. Dropping them is Stage 2.
+- **Now-vestigial Vercel env vars**, safe to delete by hand once Stage 1 is
+  live: `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET`,
+  `SALESFORCE_REDIRECT_URI`, `SALESFORCE_TOKEN_ENCRYPTION_KEY`,
+  `SALESFORCE_LOGIN_URL`.
+- **Renumbered from 33 to 34**: this was also "Decision 33" on the
+  `docs/db-safety-ground-rules` branch (PR #39, DB safety ground rules —
+  unrelated content, same next-available number since both branched from
+  the same point on `main`). PR #39 merged first, so this one moved to 34
+  on merge, same as Decision 18's precedent.
+- **Verification**: `npx tsc --noEmit` and `npm run build` both clean (27
+  routes — down from 29, the two Salesforce OAuth routes gone). Migration
+  applied to staging (`zisxldwvwwddyuorbhnb`) and verified with a test
+  insert/delete; **not yet applied to production** — that happens on merge
+  to `main` per the staging-first policy in `docs/DB_SAFETY_PRACTICES.md`.
+
+## Decision 35: Agent API for DP Agent Hub (client invoices only)
 
 DP Agent Hub (a separate app: AI agents with a person approving every write) gets an
 "AP/AR" agent that works through this app. The rule from the hub's event-agents spec is
@@ -1694,9 +1793,9 @@ isn't covered. See `POOLS_AND_DRAWS_DESIGN.md` for where that might go.
 - **No duplicated logic.** The bodies of `convertQuotationToInvoice`, `pushInvoiceToXero`
   and `refreshInvoiceFromXero` moved unchanged into `lib/invoicing/{convertQuote,xero}.ts`,
   as functions that take a Supabase client. The server actions now call those with the
-  session client, so the UI behaves as before. `getXeroClientForConnection`,
-  `getSalesforceClientForConnection` and `syncOpportunityStageForInvoice` take an optional
-  client and default to the session client.
+  session client, so the UI behaves as before. `getXeroClientForConnection` takes an
+  optional client and defaults to the session client. (The Salesforce sync this branch
+  first carried over went with Decision 34.)
 
 **New environment variables (Vercel)**:
 - `AGENT_API_KEY`: a long random secret (`openssl rand -hex 32`). The same value goes in

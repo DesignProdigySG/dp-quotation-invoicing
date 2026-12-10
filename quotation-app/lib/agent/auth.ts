@@ -7,7 +7,7 @@ import type { Db } from "@/lib/supabase/types";
 // fixed flows. Every request must carry `Authorization: Bearer
 // <AGENT_API_KEY>`. With no key configured, every request is refused.
 // Requests have no session, so they use the service client (RLS bypassed)
-// and anything they create is owned by AGENT_OWNER_ID. See Decision 33.
+// and anything they create is owned by AGENT_OWNER_ID. See Decision 35.
 
 function keyMatches(given: string, expected: string) {
   const a = Buffer.from(given);
