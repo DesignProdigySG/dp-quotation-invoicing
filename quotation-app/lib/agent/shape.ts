@@ -1,9 +1,9 @@
 import { computeTotals } from "@/lib/format";
 
 // What the agent API returns: only the fields an agent needs to find, check
-// and invoice a quote. No tokens, Xero/Salesforce internals, file paths or
-// client contact details. Totals always come from computeTotals, so the
-// agent never does the arithmetic itself.
+// and invoice a quote. No tokens, Xero internals, file paths or client
+// contact details. Totals always come from computeTotals, so the agent
+// never does the arithmetic itself.
 
 type LineItem = { description: string; quantity: number; unit_price: number; sort_order: number };
 
