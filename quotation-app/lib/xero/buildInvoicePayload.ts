@@ -81,7 +81,7 @@ export function buildInvoicePayload(
     currencyCode,
     currencyRate: invoice.exchange_rate ?? undefined,
     lineAmountTypes: LineAmountTypes.Exclusive,
-    status: Invoice.StatusEnum.DRAFT,
+    status: Invoice.StatusEnum.AUTHORISED,
   };
 
   return payload;
