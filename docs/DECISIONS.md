@@ -1919,3 +1919,37 @@ and for anything not coming from the hub. The hub stops calling `/from-email`.
   it: an email to accounts-agent@ is read (`/read-email` saves nothing and posts nothing to
   Slack), a Draft quote appears with the approved lines, its PDF downloads from the quote page
   as before, and a repeated create returns `duplicate: true`.
+
+## Decision 39: DP Agent Hub creates and updates clients a person approved
+
+A quote request from a client who isn't in the app used to stop DP Agent Hub's AP/AR agent
+("add them in the app first"), sending someone into the app. Now the hub asks the person
+"Is this a new client?" with the closest existing clients as choices and a new-client form
+filled in from the email thread (missing details highlighted). A person approves or edits it
+there; the hub then creates the client here. When details are missing, the hub drafts an
+email asking the client for them (a Gmail draft a person sends), and when the client replies,
+a person approves the update in the hub. Nothing reaches this app without a person approving
+it in the hub.
+
+**What changed** (all under the agent API's bearer key, service client, as in Decision 35):
+- `lib/agent/clientFields.ts`: the fields the hub may set, with the same meaning as the
+  client form: name, contact name, email and phone, billing address, AI extraction notes,
+  default currency, GST %, payment terms and document currency display. Not the management
+  fee, Xero link or Salesforce fields; a person sets those here. `missing` lists what only
+  the client can tell us (name, contact name, contact email, billing address); currency, GST
+  and payment terms are DP's own decisions, so they never count as missing.
+- POST `app/api/agent/clients`: create a client with the client form's defaults (SGD, 9%
+  GST, original currency). A name that already exists, ignoring case and spacing, is refused
+  (409, with `existing_client_id`), so a retry can't make a second client. `sender_email`
+  saves an `email_client_corrections` row, like confirming a client in Slack.
+- GET and PATCH `app/api/agent/clients/:id`: one client with `missing`; change only the
+  fields sent. A rename can't take another client's name.
+- GET `app/api/agent/clients` also returns `contact_email` and `default_gst_rate`, so the
+  hub can show why an existing client might be the one.
+
+**Verification**:
+- `npx tsc --noEmit` and `npm run build`. (`next lint` isn't configured in this repo.)
+- **Not yet verified against real data.** With the hub pointed at the deployment: a quote
+  request from an unknown company offers "New client", approving it creates the client with
+  the edited fields, a second create with the same name returns 409, and an approved update
+  changes only the fields sent. Delete the test client afterwards.
