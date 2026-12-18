@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { authorizeAgent, agentError } from "@/lib/agent/auth";
 import type { ClientForMatching } from "@/lib/email-quote/matchClient";
-import type { AttachmentContentBlock } from "@/lib/email-quote/gmailAttachments";
+import { parseHubEmail } from "@/lib/agent/emailInput";
 import { processEmailContent } from "@/lib/email-quote/processEmailContent";
 import { postQuoteSuggestion } from "@/lib/slack/postQuoteSuggestion";
 
@@ -18,17 +18,6 @@ export const maxDuration = 60; // client matching + extraction are model calls
 // the app. `hub_ref` makes a repeated call return what the first one made.
 // See Decision 37.
 
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
-const MAX_FILES = 10;
-const MAX_FILE_CHARS = 6_000_000; // base64 of all files together (~4.5 MB of files)
-const HUB_REF = /^gmail:[A-Za-z0-9_-]{1,100}$/;
-
-type FileIn = { filename?: unknown; mime?: unknown; data_base64?: unknown };
-
-function str(v: unknown, max: number): string {
-  return typeof v === "string" ? v.slice(0, max) : "";
-}
-
 export async function POST(req: NextRequest) {
   const auth = authorizeAgent(req);
   if (!auth.ok) return auth.res;
@@ -40,33 +29,9 @@ export async function POST(req: NextRequest) {
   } catch {
     return agentError("Send JSON");
   }
-  const hubRef = str(input.hub_ref, 200);
-  if (!HUB_REF.test(hubRef)) return agentError("hub_ref must look like gmail:<message id>");
-  const from = str(input.from, 500).trim();
-  if (!from) return agentError("from is required");
-  const subject = str(input.subject, 1000);
-  const body = str(input.body, 50_000);
-
-  const files = Array.isArray(input.attachments) ? (input.attachments as FileIn[]) : [];
-  if (files.length > MAX_FILES) return agentError(`Send at most ${MAX_FILES} attachments`);
-  let total = 0;
-  const attachments: AttachmentContentBlock[] = [];
-  for (const f of files) {
-    const mime = str(f.mime, 100).toLowerCase();
-    const data = str(f.data_base64, MAX_FILE_CHARS + 1);
-    total += data.length;
-    if (!data || total > MAX_FILE_CHARS) return agentError("Attachments are too large (4 MB in all)");
-    if (mime === "application/pdf") {
-      attachments.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data } });
-    } else if ((IMAGE_TYPES as readonly string[]).includes(mime)) {
-      attachments.push({
-        type: "image",
-        source: { type: "base64", media_type: mime as (typeof IMAGE_TYPES)[number], data },
-      });
-    } else {
-      return agentError(`${str(f.filename, 200) || "An attachment"}: only PDFs and images are read`);
-    }
-  }
+  const email = parseHubEmail(input);
+  if ("error" in email) return agentError(email.error);
+  const { hubRef, from, subject, body, attachments } = email;
 
   const messageRef = `hub:${hubRef.slice("gmail:".length)}`;
   const { data: earlier, error: earlierError } = await db
