@@ -2,7 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { parseSenderEmail } from "./parseSenderEmail";
 import { findClientByEmail, type ClientForMatching } from "./matchClient";
 import { fuzzyMatchClient } from "./fuzzyMatchClient";
-import { extractQuoteFromEmail } from "./extractQuoteFromEmail";
+import { extractQuoteFromEmail, type ExtractedQuoteRequest } from "./extractQuoteFromEmail";
 import { extractQuoteWithClientContext } from "./extractQuoteWithClientContext";
 import { insertUnmatchedQuote } from "./insertUnmatchedQuote";
 import type { AttachmentContentBlock } from "./gmailAttachments";
@@ -16,7 +16,7 @@ export type CreatedQuoteSummary = {
   suggested_client_source: string | null;
 };
 
-type ClientMatch = {
+export type ClientMatch = {
   client: ClientForMatching;
   source: "correction" | "exact_email" | "email_domain" | "ai_fuzzy";
 };
@@ -60,18 +60,22 @@ export type EmailContentResult = {
   error?: string; // set when no quote request could be extracted
 };
 
-// One email's journey into the quote inbox, whoever read it: match the
-// client (tiers 0-2), extract every quote request in it (tier 3), and add each
-// to unmatched_email_quotes with its suggested client for a person to review.
-// Shared by the Gmail pipeline (processGmailMessagesForConnection) and the
-// agent API (POST /api/agent/quotes/from-email). An email with no quote
-// request in it comes back with `error` set and nothing inserted.
-export async function processEmailContent(
+export type EmailReading = {
+  headerEmail: string | null;
+  match: ClientMatch | null;
+  extracted: ExtractedQuoteRequest[];
+};
+
+// Read one email without saving anything: match the client (tiers 0-2) and
+// extract every quote request in it (tier 3). processEmailContent adds the
+// result to the review inbox; the agent API's read-email route returns it to
+// DP Agent Hub, which prices it and has a person approve the quote there.
+export async function readEmailContent(
   ownerId: string,
   clients: ClientForMatching[],
-  email: EmailContent
-): Promise<EmailContentResult> {
-  const { subject, from, body, attachments, messageRef } = email;
+  email: Omit<EmailContent, "messageRef">
+): Promise<EmailReading> {
+  const { subject, from, body, attachments } = email;
   const headerEmail = parseSenderEmail(from);
 
   // Tier 0: a previously-corrected sender (see findClientByPriorCorrection).
@@ -96,9 +100,29 @@ export async function processEmailContent(
   // Tier 3: extraction — tailored if a client was identified, generic
   // otherwise. Returns an array: a single email (plus any attached
   // images/PDFs) can contain more than one distinct quote request.
-  const extractedQuotes = match
+  const extracted = match
     ? await extractQuoteWithClientContext({ subject, from, body, client: match.client, attachments })
     : await extractQuoteFromEmail({ subject, from, body, attachments });
+  return { headerEmail, match, extracted };
+}
+
+// One email's journey into the quote inbox, whoever read it: read it
+// (readEmailContent), then add each quote request to unmatched_email_quotes
+// with its suggested client for a person to review. Shared by the Gmail
+// pipeline (processGmailMessagesForConnection) and the agent API (POST
+// /api/agent/quotes/from-email). An email with no quote request in it comes
+// back with `error` set and nothing inserted.
+export async function processEmailContent(
+  ownerId: string,
+  clients: ClientForMatching[],
+  email: EmailContent
+): Promise<EmailContentResult> {
+  const { subject, messageRef } = email;
+  const { headerEmail, match, extracted: extractedQuotes } = await readEmailContent(
+    ownerId,
+    clients,
+    email
+  );
 
   const result: EmailContentResult = {
     quotesExtracted: extractedQuotes.length,

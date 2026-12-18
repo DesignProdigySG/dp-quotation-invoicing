@@ -1863,3 +1863,51 @@ Settings page and retire the `gmail-check` cron, so one email isn't read twice.
 - **Not yet verified against real data.** On the preview deployment: the Settings page's
   "Check now" still works the same; a hub call with a test quote request appears on
   `/review` and in Slack; a repeated call returns `duplicate: true`.
+
+## Decision 38: DP Agent Hub reviews quote requests itself (no /review, no Slack)
+
+Logging into the app to price quote requests on `/review` was found troublesome. Quote
+requests that reach DP Agent Hub (the accounts-agent@ channel) are now checked and approved
+**in the hub**: its AP/AR agent reads the request, suggests a price for each line from past
+quotes, and a person checks and edits one quote form there. Approving it creates a **Draft**
+quote here and a Gmail draft reply with the quote PDF in the hub's mailbox. Nothing is sent
+automatically; a person still presses Send in Gmail.
+
+**What changed** (all under the agent API's bearer key, service client, as in Decision 35):
+- `processEmailContent.ts` is split: `readEmailContent` does the client matching (tiers 0-2)
+  and the extraction (tier 3) without saving anything; `processEmailContent` calls it and then
+  inserts into `unmatched_email_quotes` as before. The Gmail watcher and `/from-email` behave
+  exactly as before. The email input checks moved into `lib/agent/emailInput.ts`, shared by
+  both agent routes.
+- POST `app/api/agent/quotes/read-email`: same input as `/from-email`; returns the matched
+  client (with how it matched and its currency and GST defaults), the sender and each request's
+  lines. Nothing is saved; nothing goes to Slack or `/review`.
+- GET `app/api/agent/price-history?client_id=&q=`: line items from past quotes, newest first
+  (60 at most), so the agent can suggest prices. The person checks every price.
+- POST `app/api/agent/quotes`: creates a Draft quote from what the person approved: client,
+  lines (description, quantity, unit price), optional title, notes, currency and GST on/off.
+  Everything else (GST rate, display currency, bill-to address, quote date, valid until) comes
+  from the client and the app's defaults, as on the quote form; the quote number comes from
+  the existing trigger. A foreign-currency quote is left showing its own currency, since the
+  hub doesn't set an exchange rate.
+  - `hub_ref` (`gmail:<id>#<n>` or `task:<id>#<n>`) is stored as `internal_notes` =
+    "Made by DP Agent Hub (<ref>)", and a repeated call returns the first quote
+    (`duplicate: true`). No schema change. (If someone edits that internal note, a retry could
+    make a second quote; the hub only retries straight after a failure.)
+  - `sender_email`, when given, is saved to `email_client_corrections`, like confirming a
+    client in Slack, so the matcher learns it. The hub only sends it for senders outside DP,
+    so a colleague forwarding an email isn't tied to one client.
+- GET `app/api/agent/quotes/:id/pdf`: the quote's PDF, rendered by the new
+  `lib/pdf/renderQuotePdf.ts`, which the quote page's PDF route now uses too (same document).
+  "Prepared by" uses the `AGENT_OWNER_ID` account's profile and email. An imported quote
+  returns its original file.
+
+**Kept**: `/from-email`, `/review` and the Slack suggestion still work, for the Gmail watcher
+and for anything not coming from the hub. The hub stops calling `/from-email`.
+
+**Verification**:
+- `npx tsc --noEmit` and `npm run build`. (`next lint` isn't configured in this repo.)
+- **Not yet verified against real data.** On the preview deployment, with the hub pointed at
+  it: an email to accounts-agent@ is read (`/read-email` saves nothing and posts nothing to
+  Slack), a Draft quote appears with the approved lines, its PDF downloads from the quote page
+  as before, and a repeated create returns `duplicate: true`.
