@@ -1858,6 +1858,14 @@ requests per email, PDFs and images, the review inbox and the Slack suggestion.
 **Cut-over (separate, later)**: once accounts@ is live, disconnect the watched label on the
 Settings page and retire the `gmail-check` cron, so one email isn't read twice.
 
+**Cut-over done (Dec 2026)**: the accounts channel is live (its address is
+`accounts-agent@dp.sg`, as accounts@ was taken), so `.github/workflows/gmail-check-cron.yml`
+is deleted and nothing calls `app/api/cron/gmail-check` any more. The route and the Settings
+page's Gmail connection stay: "Check now" still works by hand, and re-adding the workflow
+brings the schedule back. Also disconnect the watched label on the Settings page, so a
+manual check doesn't pick up mail the hub already handled. `CRON_SECRET` is now only needed
+if the workflow comes back.
+
 **Verification**:
 - `npx tsc --noEmit`, lint and `npm run build`.
 - **Not yet verified against real data.** On the preview deployment: the Settings page's
